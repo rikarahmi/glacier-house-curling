@@ -22,12 +22,19 @@ export class RinkAudio {
     this.master.gain.value = this.muted ? 0 : 0.9;
     this.master.connect(this.ctx.destination);
 
-    const noiseBuffer = this.makeNoiseBuffer();
+    this.noiseBuffer = this.makeNoiseBuffer();
+    const noiseBuffer = this.noiseBuffer;
     this.iceSource = this.loopNoise(noiseBuffer, 420, 'lowpass');
     this.iceGain = this.iceSource.gain;
     this.brushSource = this.loopNoise(noiseBuffer, 2600, 'bandpass');
     this.brushGain = this.brushSource.gain;
+    // The rink itself: a very quiet hall tone under everything, so the
+    // sheet never sounds like a vacuum between deliveries.
+    this.hallSource = this.loopNoise(noiseBuffer, 180, 'lowpass');
+    this.hallGain = this.hallSource.gain;
+    this.hallGain.gain.value = 0.018;
     this.startAmbientPad();
+    this.tension = 0;
   }
 
   makeNoiseBuffer() {
@@ -88,20 +95,52 @@ export class RinkAudio {
     this.brushGain.gain.setTargetAtTime(sweeping && speed > 12 ? 0.16 : 0, t, 0.05);
   }
 
+  // Granite on granite. Strength drives volume and pitch, and a small
+  // random detune keeps repeated hits from sounding identical.
   clack(strength) {
     if (!this.ctx) return;
     const t = this.ctx.currentTime;
-    const volume = Math.min(0.85, strength / 240);
+    const volume = Math.min(0.8, strength / 260);
+    const basePitch = 900 + Math.min(700, strength * 2.2);
+    const detune = 0.92 + Math.random() * 0.16;
     const osc = this.ctx.createOscillator();
     osc.type = 'triangle';
-    osc.frequency.setValueAtTime(1180, t);
-    osc.frequency.exponentialRampToValueAtTime(420, t + 0.07);
+    osc.frequency.setValueAtTime(basePitch * detune, t);
+    osc.frequency.exponentialRampToValueAtTime(380 * detune, t + 0.07);
     const gain = this.ctx.createGain();
     gain.gain.setValueAtTime(volume, t);
     gain.gain.exponentialRampToValueAtTime(0.001, t + 0.11);
     osc.connect(gain).connect(this.master);
     osc.start(t);
     osc.stop(t + 0.12);
+    // A hard take-out also kicks a short spray of ice chips.
+    if (strength > 150) {
+      const chip = this.ctx.createBufferSource();
+      chip.buffer = this.noiseBuffer;
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'highpass';
+      filter.frequency.value = 3200;
+      const chipGain = this.ctx.createGain();
+      chipGain.gain.setValueAtTime(Math.min(0.22, strength / 1600), t);
+      chipGain.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
+      chip.connect(filter).connect(chipGain).connect(this.master);
+      chip.start(t);
+      chip.stop(t + 0.18);
+    }
+  }
+
+  // 0 = early ends, 1 = deciding stone. The pad warms and the hall hushes
+  // slightly as the match tightens; transitions are fades, never cuts.
+  setTension(level) {
+    if (!this.ctx || Math.abs(level - this.tension) < 0.05) return;
+    this.tension = level;
+    const t = this.ctx.currentTime;
+    if (this.padGain && this.musicOn) {
+      this.padGain.gain.setTargetAtTime(0.035 + level * 0.03, t, 0.8);
+    }
+    if (this.hallGain) {
+      this.hallGain.gain.setTargetAtTime(0.018 - level * 0.007, t, 0.8);
+    }
   }
 
   releaseWhoosh() {

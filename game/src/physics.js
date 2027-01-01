@@ -46,7 +46,10 @@ export function stepPhysics(stones, dt, options = {}) {
       continue;
     }
     const sweeping = stone === sweepingStone;
-    const friction = sweeping ? ICE.sweptFriction : ICE.friction;
+    // As a stone dies it settles: friction ramps up at walking pace so it
+    // eases to rest instead of stopping with a visible step.
+    const settle = speed < 42 ? 1 + (42 - speed) / 42 : 1;
+    const friction = (sweeping ? ICE.sweptFriction : ICE.friction) * settle;
     const decel = Math.min(friction * dt, speed);
     const ux = stone.vx / speed;
     const uy = stone.vy / speed;

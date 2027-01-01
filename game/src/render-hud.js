@@ -95,14 +95,14 @@ export function drawScoreboard(ctx, state) {
       text(ctx, value, tableX + 86 + (end - 1) * colW, y, 23,
         isCurrent ? '#f0b429' : '#eaf4fc', 800, 'center');
     }
-    text(ctx, String(match.scores[teamId]), tableX + 86 + match.totalEnds * colW + 6, y, 30, '#ffffff', 800, 'center');
+    text(ctx, String(match.scores[teamId]), tableX + 86 + match.totalEnds * colW + 6, y, 36, '#ffffff', 800, 'center');
   });
 
   // Hammer and stones still to come.
   const hammerTeam = TEAMS[match.hammerTeam];
-  text(ctx, 'HAMMER', x + 30, 336, 16, '#9fc6e8', 700);
-  hammerIcon(ctx, x + 128, 336);
-  text(ctx, `${hammerTeam.name} throws last`, x + 150, 336, 19, '#ffffff', 700);
+  text(ctx, 'HAMMER', x + 30, 336, 17, '#9fc6e8', 800);
+  hammerIcon(ctx, x + 132, 336);
+  text(ctx, `${hammerTeam.name} throws last`, x + 156, 336, 22, '#ffffff', 800);
 
   ['red', 'blue'].forEach((teamId, row) => {
     const y = 382 + row * 40;
@@ -124,11 +124,11 @@ export function drawScoreboard(ctx, state) {
   ctx.fill();
   if (live && live.team) {
     text(ctx, `${TEAMS[live.team].name} is counting ${live.points}`,
-      x + w / 2, 500, 22, TEAMS[live.team].light, 800, 'center');
-    text(ctx, 'gold ring = counting stone', x + w / 2, 528, 14, '#9fc6e8', 600, 'center');
+      x + w / 2, 498, 26, TEAMS[live.team].light, 800, 'center');
+    text(ctx, 'gold ring = counting stone', x + w / 2, 530, 14, '#9fc6e8', 600, 'center');
   } else {
-    text(ctx, 'House is empty', x + w / 2, 500, 21, '#cfe6f7', 700, 'center');
-    text(ctx, 'closest stone to the button scores', x + w / 2, 528, 14, '#9fc6e8', 600, 'center');
+    text(ctx, 'House is empty', x + w / 2, 498, 24, '#cfe6f7', 800, 'center');
+    text(ctx, 'closest stone to the button scores', x + w / 2, 530, 14, '#9fc6e8', 600, 'center');
   }
 
   text(ctx, match.message || '', x + w / 2, 584, 17, '#ffffff', 700, 'center');
@@ -184,8 +184,15 @@ export function drawControlsPanel(ctx, state) {
   ctx.beginPath();
   ctx.roundRect(meterX, meterY, Math.max(10, fraction * meterW), 26, 8);
   ctx.fill();
-  text(ctx, weightLabel(speed), meterX, meterY + 48, 19, '#ffffff', 800);
-  text(ctx, 'green band = draw to the house', meterX, meterY + 74, 14, '#9fc6e8', 600);
+  text(ctx, weightLabel(speed), meterX, meterY + 48, 21, '#ffffff', 800);
+  // Zone labels under the meter, aligned to the weight each zone delivers.
+  const zoneLabel = (weight, label, color) => {
+    const zx = meterX + ((weight - WEIGHT.min) / (WEIGHT.max - WEIGHT.min)) * meterW;
+    text(ctx, label, zx, meterY + 74, 12.5, color, 800, 'center');
+  };
+  zoneLabel(182, 'GUARD', '#8ab6ff');
+  zoneLabel(240, 'DRAW', '#7fe0a8');
+  zoneLabel(338, 'TAKE-OUT', '#ffb199');
 
   // Curl direction buttons (also A / D).
   state.uiButtons = state.uiButtons.filter((b) => !b.id.startsWith('curl'));
@@ -212,7 +219,16 @@ export function drawControlsPanel(ctx, state) {
   } else if (match.phase === 'sliding') {
     text(ctx, 'Hold SPACE to sweep the stone', 36, 550, 17, '#f0b429', 700);
   } else if (match.phase === 'aim' && match.turnTeam === 'red') {
-    text(ctx, 'Your stone — aim, charge, release', 36, 550, 17, '#f0b429', 700);
+    // The skip's call: the decision and its stakes, in one line.
+    ctx.fillStyle = 'rgba(240,180,41,0.14)';
+    ctx.beginPath();
+    ctx.roundRect(36, 516, 344, 62, 12);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(240,180,41,0.55)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    const call = state.skipCall || 'Your stone — aim, charge, release';
+    text(ctx, call, 208, 547, call.length > 42 ? 14.5 : 16.5, '#f0b429', 800, 'center');
   } else if (match.phase === 'aim') {
     text(ctx, 'Blue is reading the ice…', 36, 550, 17, '#8ab6ff', 700);
   }
@@ -242,9 +258,9 @@ export function drawMenu(ctx, state) {
   ], '');
   state.uiButtons = state.uiButtons.filter((b) => !b.id.startsWith('difficulty'));
   const levels = [
-    { id: 'difficulty-rookie', label: 'ROOKIE', difficulty: 'rookie' },
-    { id: 'difficulty-club', label: 'CLUB', difficulty: 'club' },
-    { id: 'difficulty-champion', label: 'CHAMPION', difficulty: 'champion' },
+    { id: 'difficulty-rookie', label: 'ROOKIE', tagline: 'a gentle first game', difficulty: 'rookie' },
+    { id: 'difficulty-club', label: 'CLUB', tagline: 'a fair fight', difficulty: 'club' },
+    { id: 'difficulty-champion', label: 'CHAMPION', tagline: 'reads the ice cold', difficulty: 'champion' },
   ];
   levels.forEach((level, i) => {
     const x = 402 + i * 168;
@@ -253,7 +269,8 @@ export function drawMenu(ctx, state) {
     ctx.beginPath();
     ctx.roundRect(x, 452, 152, 50, 12);
     ctx.fill();
-    text(ctx, level.label, x + 76, 478, 18, selected ? '#173a5e' : '#ffffff', 800, 'center');
+    text(ctx, level.label, x + 76, 469, 18, selected ? '#173a5e' : '#ffffff', 800, 'center');
+    text(ctx, level.tagline, x + 76, 489, 11.5, selected ? '#4a5a3a' : '#9fc6e8', 600, 'center');
     state.uiButtons.push({ ...level, x, y: 452, w: 152, h: 50 });
   });
   text(ctx, 'Click a level — or press 1, 2, 3 — to start', 640, 540, 17, '#9fc6e8', 700, 'center');

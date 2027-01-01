@@ -7,10 +7,24 @@ import { SHEET, distanceToButton, isInHouse } from './sheet-geometry.js';
 import { makeStone, scoreEnd } from './match-state.js';
 import { simulateShot } from './physics.js';
 
+// Difficulty is three human failings, tuned by simulating full matches
+// against a modelled player (see KANDIDAT-REPO.md): delivery error, how
+// noisily the skip judges which candidate is best, and how often a take-out
+// is even spotted. Rookie must be beatable by a first-time player, Club a
+// fair fight, Champion strong but never metronome-perfect.
 export const DIFFICULTIES = {
-  rookie: { id: 'rookie', name: 'Rookie', aimError: 0.016, weightError: 16 },
-  club: { id: 'club', name: 'Club', aimError: 0.007, weightError: 8 },
-  champion: { id: 'champion', name: 'Champion', aimError: 0.0028, weightError: 3.5 },
+  rookie: {
+    id: 'rookie', name: 'Rookie', tagline: 'a gentle first game',
+    aimError: 0.042, weightError: 30, judgementNoise: 26, takeoutVision: 0.35,
+  },
+  club: {
+    id: 'club', name: 'Club', tagline: 'a fair fight',
+    aimError: 0.015, weightError: 13, judgementNoise: 7, takeoutVision: 0.8,
+  },
+  champion: {
+    id: 'champion', name: 'Champion', tagline: 'reads the ice cold',
+    aimError: 0.005, weightError: 5, judgementNoise: 1.5, takeoutVision: 1,
+  },
 };
 
 function aimAngleAt(targetX) {
@@ -86,10 +100,12 @@ export function chooseAiShot(match, random = Math.random) {
   const difficulty = DIFFICULTIES[match.difficulty] || DIFFICULTIES.club;
   let best = null;
   for (const candidate of candidateShots(match)) {
+    // A weaker skip sometimes simply does not see the take-out.
+    if (candidate.kind === 'takeout' && random() > difficulty.takeoutVision) continue;
     const sim = simulateShot(
       match.stones, 'blue', candidate.aimAngle, candidate.speed, candidate.curl, makeStone,
     );
-    const value = evaluatePosition(sim.stones, 'blue') + random() * 1.5;
+    const value = evaluatePosition(sim.stones, 'blue') + random() * difficulty.judgementNoise;
     if (!best || value > best.value) best = { ...candidate, value };
   }
   // Delivery error: the skip is human, more so on the lower settings.
@@ -106,4 +122,30 @@ export function describeAiIntent(kind) {
   if (kind === 'takeout') return 'Blue calls the take-out…';
   if (kind === 'guard') return 'Blue puts up a guard…';
   return 'Blue draws toward the house…';
+}
+
+// The player's skip call: one readable suggestion before each red stone, so
+// the decision (and its stakes) is always legible. It advises, never aims.
+export function suggestPlayerShot(match) {
+  const live = scoreEnd(match.stones);
+  const redLeft = 4 - match.thrown.red;
+  const lastStone = redLeft === 1;
+  if (!live.team) {
+    return lastStone
+      ? 'Skip calls: draw to the button — last stone'
+      : 'Skip calls: draw into the house';
+  }
+  if (live.team === 'blue') {
+    if (live.points >= 2) return 'Skip calls: take out the counting stone';
+    return lastStone
+      ? 'Skip calls: draw closer than Blue, or hit it out'
+      : 'Skip calls: draw around the guard';
+  }
+  // Red is counting: protect it, or build on it with the hammer.
+  if (match.hammerTeam === 'red' && lastStone) {
+    return `Skip calls: counting ${live.points} — draw for one more`;
+  }
+  return live.points >= 2
+    ? 'Skip calls: guard the house, protect the count'
+    : 'Skip calls: guard in front of your stone';
 }

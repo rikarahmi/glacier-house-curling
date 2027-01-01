@@ -86,6 +86,7 @@ export function applyShotScene(state, shotNumber) {
     state.aim.angle = 0.1;
     state.aim.speed = 238;
     state.aim.curl = -1;
+    state.skipCall = 'Skip calls: draw around the guard';
     state.needsAimPath = true;
   } else if (shotNumber === 3) {
     match.endNumber = 4;

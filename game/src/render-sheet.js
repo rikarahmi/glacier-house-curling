@@ -239,37 +239,69 @@ export function drawSweepers(ctx, camera, stone, time, teamId) {
     const head = project(camera, headX, headY);
     const body = project(camera, bodyX, bodyY);
     const z = camera.zoom;
+    // Legs trailing behind the body, skates on the ice — reads as a person
+    // hurrying alongside the stone even when the screenshot is shrunk.
+    ctx.strokeStyle = '#22384e';
+    ctx.lineWidth = 5 * z;
+    ctx.lineCap = 'round';
+    for (const legSide of [-1, 1]) {
+      const stride = Math.sin(time * 13 + side * 2.4 + legSide * Math.PI) * 9;
+      const footX = bodyX - ux * (20 + stride) + px * legSide * 8;
+      const footY = bodyY - uy * (20 + stride) + py * legSide * 8;
+      const foot = project(camera, footX, footY);
+      ctx.beginPath();
+      ctx.moveTo(body.x, body.y);
+      ctx.lineTo(foot.x, foot.y);
+      ctx.stroke();
+      ctx.fillStyle = '#101c28';
+      ctx.beginPath();
+      ctx.ellipse(foot.x, foot.y, 6 * z, 3.4 * z, Math.atan2(uy, ux), 0, Math.PI * 2);
+      ctx.fill();
+    }
     // Arms from the sweeper's body to the brush handle.
     ctx.strokeStyle = team.dark;
-    ctx.lineWidth = 4.5 * z;
-    ctx.lineCap = 'round';
+    ctx.lineWidth = 5 * z;
     ctx.beginPath();
     ctx.moveTo(body.x, body.y);
     ctx.lineTo(head.x, head.y);
     ctx.stroke();
-    // Body seen from above: team jacket, shoulders and a team cap.
+    // Body seen from above: team jacket with a pale outline, shoulders, cap.
     ctx.fillStyle = team.main;
+    ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+    ctx.lineWidth = 2 * z;
     ctx.beginPath();
-    ctx.ellipse(body.x, body.y, 14 * z, 11.5 * z, Math.atan2(uy, ux), 0, Math.PI * 2);
+    ctx.ellipse(body.x, body.y, 15.5 * z, 12.5 * z, Math.atan2(uy, ux), 0, Math.PI * 2);
     ctx.fill();
+    ctx.stroke();
     ctx.fillStyle = team.dark;
     ctx.beginPath();
-    ctx.arc(body.x, body.y, 7 * z, 0, Math.PI * 2);
+    ctx.arc(body.x, body.y, 7.5 * z, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = '#f0c8a8';
     ctx.beginPath();
-    ctx.arc(body.x, body.y, 4.6 * z, 0, Math.PI * 2);
+    ctx.arc(body.x, body.y, 5 * z, 0, Math.PI * 2);
     ctx.fill();
-    // The brush head, scrubbing across the ice.
+    // The brush head, scrubbing across the ice, bristles fanned at the front.
     ctx.save();
     ctx.translate(head.x, head.y);
     ctx.rotate(Math.atan2(uy, ux));
     ctx.fillStyle = '#f5a623';
+    ctx.strokeStyle = 'rgba(120,70,0,0.7)';
+    ctx.lineWidth = 1.4 * z;
     ctx.beginPath();
-    ctx.roundRect(-5 * z, -17 * z, 10 * z, 34 * z, 4 * z);
+    ctx.roundRect(-6 * z, -19 * z, 12 * z, 38 * z, 4 * z);
     ctx.fill();
+    ctx.stroke();
     ctx.fillStyle = '#c47b12';
-    ctx.fillRect(-5 * z, -17 * z, 10 * z, 6 * z);
+    ctx.fillRect(-6 * z, -19 * z, 12 * z, 7 * z);
+    ctx.strokeStyle = 'rgba(255,240,200,0.9)';
+    ctx.lineWidth = 1.6 * z;
+    for (let b = -3; b <= 3; b++) {
+      ctx.beginPath();
+      ctx.moveTo(6 * z, b * 5 * z);
+      ctx.lineTo(12 * z, b * 6.4 * z);
+      ctx.stroke();
+    }
     ctx.restore();
   }
 }
@@ -332,11 +364,26 @@ export function drawSheet(ctx, state) {
   const camera = state.camera;
   ctx.save();
   ctx.beginPath();
-  ctx.roundRect(SHEET.left - 14, SHEET.top - 8, SHEET.right - SHEET.left + 28, SHEET.bottom - SHEET.top + 16, 18);
+  ctx.roundRect(SHEET.left - 26, SHEET.top - 8, SHEET.right - SHEET.left + 52, SHEET.bottom - SHEET.top + 16, 18);
   ctx.clip();
-  // Rink surround, then the ice itself.
-  ctx.fillStyle = '#a9c8dc';
-  ctx.fillRect(SHEET.left - 14, SHEET.top - 8, SHEET.right - SHEET.left + 28, SHEET.bottom - SHEET.top + 16);
+  // Rink boards around the ice: deep blue with a gold stripe and the club
+  // name running down each side, the way a real sheet is dressed.
+  ctx.fillStyle = '#173a5e';
+  ctx.fillRect(SHEET.left - 26, SHEET.top - 8, SHEET.right - SHEET.left + 52, SHEET.bottom - SHEET.top + 16);
+  ctx.fillStyle = '#f0b429';
+  ctx.fillRect(SHEET.left - 8, SHEET.top - 8, 3, SHEET.bottom - SHEET.top + 16);
+  ctx.fillRect(SHEET.right + 5, SHEET.top - 8, 3, SHEET.bottom - SHEET.top + 16);
+  ctx.fillStyle = 'rgba(234,244,252,0.92)';
+  ctx.font = '800 13px "Segoe UI", system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  for (const side of [-1, 1]) {
+    ctx.save();
+    ctx.translate(SHEET.centerX + side * (SHEET.right - SHEET.centerX + 17), 360);
+    ctx.rotate(side * Math.PI / 2);
+    ctx.fillText('GLACIER HOUSE CURLING CLUB · EST. 2026 ·', 0, 0);
+    ctx.restore();
+  }
   const iceTopLeft = project(camera, SHEET.left, SHEET.top);
   ctx.drawImage(
     iceCanvas,
@@ -369,6 +416,6 @@ export function drawSheet(ctx, state) {
   ctx.strokeStyle = 'rgba(90,140,180,0.65)';
   ctx.lineWidth = 2;
   ctx.beginPath();
-  ctx.roundRect(SHEET.left - 14, SHEET.top - 8, SHEET.right - SHEET.left + 28, SHEET.bottom - SHEET.top + 16, 18);
+  ctx.roundRect(SHEET.left - 26, SHEET.top - 8, SHEET.right - SHEET.left + 52, SHEET.bottom - SHEET.top + 16, 18);
   ctx.stroke();
 }

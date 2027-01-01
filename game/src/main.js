@@ -9,7 +9,7 @@ import {
 import {
   WEIGHT, anyStoneMoving, applyHogLineRule, launchStone, simulateShot, stepPhysics,
 } from './physics.js';
-import { DIFFICULTIES, chooseAiShot, describeAiIntent } from './ai-opponent.js';
+import { DIFFICULTIES, chooseAiShot, describeAiIntent, suggestPlayerShot } from './ai-opponent.js';
 import { drawSheet, makeCamera } from './render-sheet.js';
 import {
   drawControlsPanel, drawEndResult, drawMatchResult, drawMenu, drawPaused, drawScoreboard,
@@ -50,6 +50,8 @@ const state = {
   aiPlan: null,
   liveScore: null,
   countingIds: [],
+  skipCall: '',
+  stonesBeforeDelivery: 0,
 };
 
 function announce(message) {
@@ -58,6 +60,7 @@ function announce(message) {
 }
 
 function prepareReadyStone() {
+  state.skipCall = state.match.turnTeam === 'red' ? suggestPlayerShot(state.match) : '';
   state.readyStone = makeStone(state.match.turnTeam, SHEET.centerX, SHEET.hackY);
   state.aim.angle = 0;
   state.aim.speed = WEIGHT.draw;
@@ -89,6 +92,9 @@ function beginMatch(difficulty) {
 }
 
 function deliverStone(teamId, aimAngle, speed, curl) {
+  state.opponentStonesBefore = state.match.stones.filter(
+    (s) => !s.removed && s.team !== teamId,
+  ).length;
   const stone = makeStone(teamId, SHEET.centerX, SHEET.hackY);
   launchStone(stone, aimAngle, speed, curl);
   state.match.stones.push(stone);
@@ -117,9 +123,27 @@ function maybeStartAiTurn() {
 function settleAfterDelivery() {
   const match = state.match;
   const delivered = state.activeStone;
-  if (applyHogLineRule(delivered)) {
+  const hogged = applyHogLineRule(delivered);
+  if (hogged) {
     announce('Short of the hog line — stone removed');
+  } else if (delivered && delivered.team === 'red') {
+    // Immediate, honest feedback on the shot just played.
+    const live = scoreEnd(match.stones);
+    const blueLeft = match.stones.filter((s) => !s.removed && s.team === 'blue').length;
+    if (delivered.touchedStone && blueLeft < state.opponentStonesBefore) {
+      announce('Take-out made — Blue stone removed!');
+    } else if (live.team === 'red') {
+      announce(`Counting ${live.points} — nice weight`);
+    } else if (live.team === 'blue') {
+      announce('Blue still counts — answer with the next stone');
+    } else {
+      announce('House empty — draw one in');
+    }
   }
+  // The pad warms as the match tightens: late ends, close score.
+  const closeness = 1 - Math.min(1, Math.abs(match.scores.red - match.scores.blue) / 4);
+  const lateness = Math.min(1, match.endNumber / match.totalEnds);
+  state.audio.setTension(closeness * lateness);
   state.activeStone = null;
   state.sweeping = false;
   state.audio.setIceLevel(0, false);
@@ -142,7 +166,8 @@ function settleAfterDelivery() {
   }
   advanceTurn(match);
   match.phase = 'aim';
-  announce(match.turnTeam === 'red' ? 'Your stone' : 'Blue to throw');
+  // Keep the shot feedback on screen; only announce Blue's turn plainly.
+  if (match.turnTeam === 'blue') announce('Blue to throw');
   prepareReadyStone();
   maybeStartAiTurn();
 }
