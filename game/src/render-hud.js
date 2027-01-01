@@ -233,9 +233,61 @@ export function drawControlsPanel(ctx, state) {
     text(ctx, 'Blue is reading the ice…', 36, 550, 17, '#8ab6ff', 700);
   }
 
-  text(ctx, 'Closest to the button scores.', 36, 612, 15.5, '#cfe6f7', 600);
-  text(ctx, 'Short of the red hog line with no', 36, 638, 15.5, '#cfe6f7', 600);
-  text(ctx, 'touch: the stone comes off.', 36, 664, 15.5, '#cfe6f7', 600);
+  text(ctx, 'Closest to the button scores.', 36, 600, 15.5, '#cfe6f7', 600);
+  text(ctx, 'Free guard zone: on your first 2 stones,', 36, 626, 15, '#f0b429', 700);
+  text(ctx, 'a guard in front of the house cannot be', 36, 650, 15, '#cfe6f7', 600);
+  text(ctx, 'knocked out — draw around it. C: house cam', 36, 674, 15, '#cfe6f7', 600);
+}
+
+// Compact strip shown instead of the help panel in house-cam view: the one
+// decision that matters right now, big enough to read over the ice.
+export function drawHouseCamBar(ctx, state) {
+  const match = state.match;
+  panel(ctx, 28, 632, 824, 68);
+  let line = match.message || '';
+  if (state.sweeping) line = 'SWEEP! SWEEP! SWEEP!';
+  else if (match.phase === 'aim' && match.turnTeam === 'red') {
+    line = state.skipCall || 'Your stone — aim, charge, release';
+  } else if (match.phase === 'sliding') line = 'Hold SPACE to sweep the stone home';
+  text(ctx, line, 440, 666, 23, state.sweeping ? '#ff8a7a' : '#f0b429', 800, 'center');
+}
+
+// The big moment banner: take-outs, end scores and hammer deciders get one
+// unmissable beat over the sheet, animated in and fading out (Game Designer
+// feedback loop + UI hierarchy — the moment outranks everything else).
+export function drawMomentBanner(ctx, state) {
+  const moment = state.moment;
+  if (!moment) return;
+  const age = state.time - moment.startedAt;
+  if (age < 0 || age > moment.duration) return;
+  const rise = Math.min(1, age / 0.22);
+  const fade = age > moment.duration - 0.45
+    ? Math.max(0, (moment.duration - age) / 0.45)
+    : 1;
+  const scale = 0.82 + 0.18 * (1 - (1 - rise) * (1 - rise));
+  const team = moment.team ? TEAMS[moment.team] : null;
+  const wide = state.cameraMode === 'house';
+  const halfW = wide ? 300 : 212;
+  ctx.save();
+  ctx.globalAlpha = fade;
+  ctx.translate(state.camera.screenX ?? 640, 596);
+  ctx.scale(scale, scale);
+  ctx.fillStyle = 'rgba(8,22,38,0.88)';
+  ctx.beginPath();
+  ctx.roundRect(-halfW, -52, halfW * 2, 104, 18);
+  ctx.fill();
+  ctx.strokeStyle = team ? team.main : '#f0b429';
+  ctx.lineWidth = 3.5;
+  ctx.stroke();
+  ctx.fillStyle = team ? team.main : '#f0b429';
+  ctx.beginPath();
+  ctx.roundRect(-halfW, -52, halfW * 2, 12, 6);
+  ctx.fill();
+  text(ctx, moment.title, 0, -14, wide ? 42 : 34, '#ffffff', 800, 'center');
+  if (moment.subtitle) {
+    text(ctx, moment.subtitle, 0, 26, wide ? 19 : 16, '#cfe6f7', 700, 'center');
+  }
+  ctx.restore();
 }
 
 function overlayBox(ctx, title, lines, footer) {

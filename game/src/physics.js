@@ -1,7 +1,7 @@
 // Stone physics: ice friction, the curl that grows as a stone slows down,
 // sweeping that stretches the slide and straightens the line, and elastic
 // stone-to-stone collisions for take-outs, raises and guards.
-import { SHEET, STONE_RADIUS, clamp } from './sheet-geometry.js';
+import { SHEET, STONE_RADIUS, clamp, isInHouse } from './sheet-geometry.js';
 
 export const ICE = {
   friction: 54, // px/s^2 of deceleration on unswept ice
@@ -139,10 +139,73 @@ export function cloneStones(stones) {
   return stones.map((s) => ({ ...s, trail: [] }));
 }
 
+// Free-guard zone, the real curling rule scaled to four stones a team: while
+// a team is delivering one of its first two stones, an opponent guard sitting
+// between the hog line and the tee line (outside the house) may be moved but
+// may not be removed from play. Knock one out anyway and the guard is put
+// back where it was, every displaced stone is restored, and the delivered
+// stone is taken off — exactly the price the real rule charges. This is what
+// makes the opening stones a plan instead of a take-out contest.
+export function isInFreeGuardZone(stone) {
+  return !stone.removed
+    && stone.y > SHEET.teeLineY
+    && stone.y < SHEET.hogLineY
+    && !isInHouse(stone);
+}
+
+export function freeGuardZoneApplies(thrownBeforeDelivery) {
+  return thrownBeforeDelivery < 2;
+}
+
+export function snapshotStones(stones) {
+  return stones.map((s) => ({ id: s.id, x: s.x, y: s.y, removed: s.removed }));
+}
+
+// Returns true when the delivery broke the free-guard-zone rule (and has
+// been undone). `snapshot` is the stone layout before the delivery.
+export function applyFreeGuardZoneRule(stones, deliveredStone, thrownBeforeDelivery, snapshot) {
+  if (!deliveredStone || !freeGuardZoneApplies(thrownBeforeDelivery) || !snapshot) {
+    return false;
+  }
+  const before = new Map(snapshot.map((s) => [s.id, s]));
+  const guardKnockedOut = stones.some((stone) => {
+    if (stone.team === deliveredStone.team || stone.id === deliveredStone.id) return false;
+    const was = before.get(stone.id);
+    if (!was || was.removed) return false;
+    const wasGuard = was.y > SHEET.teeLineY && was.y < SHEET.hogLineY
+      && Math.hypot(was.x - SHEET.houseX, was.y - SHEET.houseY)
+        > SHEET.houseRadius + STONE_RADIUS * 0.55;
+    return wasGuard && stone.removed;
+  });
+  if (!guardKnockedOut) return false;
+  // Restore every stone the delivery displaced; remove the delivered stone.
+  for (const stone of stones) {
+    const was = before.get(stone.id);
+    if (was) {
+      stone.x = was.x;
+      stone.y = was.y;
+      stone.removed = was.removed;
+      stone.vx = 0;
+      stone.vy = 0;
+      stone.moving = false;
+    }
+  }
+  deliveredStone.removed = true;
+  deliveredStone.moving = false;
+  deliveredStone.vx = 0;
+  deliveredStone.vy = 0;
+  return true;
+}
+
 // Runs a whole delivery on cloned stones. The AI uses this to weigh draws,
-// guards and take-outs; the aim preview uses it to draw the ghost line.
-export function simulateShot(stones, teamId, aimAngle, speed, curlDirection, makeStoneFn) {
+// guards and take-outs; the aim preview uses it to draw the ghost line. The
+// free-guard-zone rule is enforced inside the simulation (pass how many
+// stones the delivering team has already thrown), so the CPU skip can never
+// "choose" a take-out the rules would undo, and the player's ghost line
+// shows the same restored result they would actually get.
+export function simulateShot(stones, teamId, aimAngle, speed, curlDirection, makeStoneFn, thrownBeforeDelivery = 99) {
   const sim = cloneStones(stones);
+  const snapshot = snapshotStones(sim);
   const delivered = makeStoneFn(teamId, SHEET.centerX, SHEET.hackY);
   launchStone(delivered, aimAngle, speed, curlDirection);
   sim.push(delivered);
@@ -153,6 +216,9 @@ export function simulateShot(stones, teamId, aimAngle, speed, curlDirection, mak
     if (step % 4 === 0 && !delivered.removed) path.push({ x: delivered.x, y: delivered.y });
     if (!anyStoneMoving(sim)) break;
   }
-  applyHogLineRule(delivered);
-  return { stones: sim, delivered, path };
+  const freeGuardViolation = applyFreeGuardZoneRule(
+    sim, delivered, thrownBeforeDelivery, snapshot,
+  );
+  if (!freeGuardViolation) applyHogLineRule(delivered);
+  return { stones: sim, delivered, path, freeGuardViolation };
 }

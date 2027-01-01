@@ -169,6 +169,45 @@ export class RinkAudio {
     });
   }
 
+  // The sound of a big moment, matched to the banner: a rising granite-and-
+  // brass sting for a take-out, a warmer swell when the hammer decides it.
+  // Parameter-driven like the rest — kind picks the contour, never a sample.
+  momentSting(kind) {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    const notes = kind === 'hammer'
+      ? [392, 523.25, 659.25, 783.99]
+      : kind === 'takeout'
+        ? [659.25, 783.99, 1046.5]
+        : [523.25, 659.25];
+    notes.forEach((freq, i) => {
+      const start = t + i * 0.09;
+      const osc = this.ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, start);
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.exponentialRampToValueAtTime(0.14, start + 0.025);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.55);
+      osc.connect(gain).connect(this.master);
+      osc.start(start);
+      osc.stop(start + 0.6);
+    });
+    // A breath of hall noise under the sting, like the crowd reacting.
+    const breath = this.ctx.createBufferSource();
+    breath.buffer = this.noiseBuffer;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.value = 900;
+    const breathGain = this.ctx.createGain();
+    breathGain.gain.setValueAtTime(0.0001, t);
+    breathGain.gain.exponentialRampToValueAtTime(0.05, t + 0.12);
+    breathGain.gain.exponentialRampToValueAtTime(0.001, t + 0.8);
+    breath.connect(filter).connect(breathGain).connect(this.master);
+    breath.start(t);
+    breath.stop(t + 0.85);
+  }
+
   toggleMute() {
     this.muted = !this.muted;
     if (this.master) this.master.gain.value = this.muted ? 0 : 0.9;

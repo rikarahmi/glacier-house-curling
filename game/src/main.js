@@ -7,12 +7,14 @@ import {
   makeStone, matchWinner, scoreEnd, startEnd,
 } from './match-state.js';
 import {
-  WEIGHT, anyStoneMoving, applyHogLineRule, launchStone, simulateShot, stepPhysics,
+  WEIGHT, anyStoneMoving, applyFreeGuardZoneRule, applyHogLineRule, launchStone,
+  simulateShot, snapshotStones, stepPhysics,
 } from './physics.js';
 import { DIFFICULTIES, chooseAiShot, describeAiIntent, suggestPlayerShot } from './ai-opponent.js';
-import { drawSheet, makeCamera } from './render-sheet.js';
+import { drawSheet, houseCamera, makeCamera } from './render-sheet.js';
 import {
-  drawControlsPanel, drawEndResult, drawMatchResult, drawMenu, drawPaused, drawScoreboard,
+  drawControlsPanel, drawEndResult, drawHouseCamBar, drawMatchResult, drawMenu,
+  drawMomentBanner, drawPaused, drawScoreboard,
 } from './render-hud.js';
 import { attachInput, buttonAt } from './input.js';
 import { RinkAudio } from './audio.js';
@@ -52,7 +54,17 @@ const state = {
   countingIds: [],
   skipCall: '',
   stonesBeforeDelivery: 0,
+  cameraMode: 'sheet',
+  moment: null,
+  preDelivery: null,
 };
+
+function showMoment(title, subtitle, team, kind) {
+  state.moment = {
+    title, subtitle, team, startedAt: state.time, duration: 2.6,
+  };
+  state.audio.momentSting(kind);
+}
 
 function announce(message) {
   state.match.message = message;
@@ -75,6 +87,7 @@ function refreshAimPath() {
   const speed = state.charging ? state.chargeSpeed : state.aim.speed;
   const sim = simulateShot(
     state.match.stones, 'red', state.aim.angle, speed, state.aim.curl, makeStone,
+    state.match.thrown.red,
   );
   state.aimPath = sim.path;
 }
@@ -95,6 +108,11 @@ function deliverStone(teamId, aimAngle, speed, curl) {
   state.opponentStonesBefore = state.match.stones.filter(
     (s) => !s.removed && s.team !== teamId,
   ).length;
+  // Layout before the delivery, for the free-guard-zone ruling afterwards.
+  state.preDelivery = {
+    snapshot: snapshotStones(state.match.stones),
+    thrownBefore: state.match.thrown[teamId],
+  };
   const stone = makeStone(teamId, SHEET.centerX, SHEET.hackY);
   launchStone(stone, aimAngle, speed, curl);
   state.match.stones.push(stone);
@@ -113,7 +131,7 @@ function maybeStartAiTurn() {
   state.aiTimer = 1.15;
   announce(describeAiIntent(state.aiPlan.kind));
   // Show Blue's intended line briefly before the delivery.
-  const sim = simulateShot(match.stones, 'blue', state.aiPlan.aimAngle, state.aiPlan.speed, state.aiPlan.curl, makeStone);
+  const sim = simulateShot(match.stones, 'blue', state.aiPlan.aimAngle, state.aiPlan.speed, state.aiPlan.curl, makeStone, match.thrown.blue);
   state.aimPath = sim.path;
   state.aim.curl = state.aiPlan.curl;
   state.aim.speed = state.aiPlan.speed;
@@ -123,16 +141,42 @@ function maybeStartAiTurn() {
 function settleAfterDelivery() {
   const match = state.match;
   const delivered = state.activeStone;
-  const hogged = applyHogLineRule(delivered);
-  if (hogged) {
+  // Free-guard-zone ruling first: a protected guard knocked out of play is
+  // restored and the delivered stone comes off.
+  const guardViolation = delivered && state.preDelivery
+    ? applyFreeGuardZoneRule(
+      match.stones, delivered, state.preDelivery.thrownBefore, state.preDelivery.snapshot,
+    )
+    : false;
+  const hogged = !guardViolation && applyHogLineRule(delivered);
+  const opponentLeft = delivered
+    ? match.stones.filter((s) => !s.removed && s.team !== delivered.team).length
+    : 0;
+  const takeOutMade = !guardViolation && !hogged && delivered
+    && delivered.touchedStone && opponentLeft < state.opponentStonesBefore;
+  if (guardViolation) {
+    announce('Free guard zone! Guard restored, stone removed');
+    showMoment(
+      'FREE GUARD ZONE',
+      'The guard goes back — delivered stone removed',
+      delivered.team,
+      'score',
+    );
+  } else if (hogged) {
     announce('Short of the hog line — stone removed');
+  } else if (takeOutMade) {
+    const other = delivered.team === 'red' ? 'Blue' : 'Red';
+    announce(`Take-out made — ${other} stone removed!`);
+    showMoment(
+      'TAKE-OUT!',
+      `${delivered.team === 'red' ? 'Red' : 'Blue'} clears the ${other} stone out`,
+      delivered.team,
+      'takeout',
+    );
   } else if (delivered && delivered.team === 'red') {
     // Immediate, honest feedback on the shot just played.
     const live = scoreEnd(match.stones);
-    const blueLeft = match.stones.filter((s) => !s.removed && s.team === 'blue').length;
-    if (delivered.touchedStone && blueLeft < state.opponentStonesBefore) {
-      announce('Take-out made — Blue stone removed!');
-    } else if (live.team === 'red') {
+    if (live.team === 'red') {
       announce(`Counting ${live.points} — nice weight`);
     } else if (live.team === 'blue') {
       announce('Blue still counts — answer with the next stone');
@@ -156,11 +200,27 @@ function settleAfterDelivery() {
       match.winner = matchWinner(match);
       match.phase = 'match-over';
       announce(match.winner === 'red' ? 'You win the bonspiel!' : 'Blue takes the bonspiel');
+      const hammerDecided = delivered && delivered.team === match.hammerTeam
+        && match.winner === match.hammerTeam;
+      showMoment(
+        hammerDecided ? 'THE HAMMER DECIDES IT!' : 'MATCH OVER',
+        `Final — Red ${match.scores.red} · Blue ${match.scores.blue}`,
+        match.winner,
+        'hammer',
+      );
     } else {
       match.phase = 'end-over';
       announce(result.team
         ? `${result.team === 'red' ? 'Red' : 'Blue'} scores ${result.points} in end ${match.endNumber}`
         : `Blank end ${match.endNumber}`);
+      if (result.team && result.points >= 2) {
+        showMoment(
+          `${result.team === 'red' ? 'RED' : 'BLUE'} SCORES ${result.points}`,
+          `End ${match.endNumber} — hammer passes to ${result.team === 'red' ? 'Blue' : 'Red'}`,
+          result.team,
+          'score',
+        );
+      }
     }
     return;
   }
@@ -252,6 +312,13 @@ function update(dt) {
     }
     const speed = active && !active.removed ? Math.hypot(active.vx, active.vy) : 0;
     state.audio.setIceLevel(speed, state.sweeping);
+    // House cam tracks the travelling stone up the sheet.
+    if (state.cameraMode === 'house' && active && !active.removed) {
+      const targetY = clamp(active.y - 60, 205, 470);
+      const targetX = clamp(active.x, 565, 715);
+      state.camera.focusY += (targetY - state.camera.focusY) * Math.min(1, dt * 3.2);
+      state.camera.focusX += (targetX - state.camera.focusX) * Math.min(1, dt * 3.2);
+    }
     if (!anyStoneMoving(match.stones)) settleAfterDelivery();
   }
 
@@ -278,12 +345,18 @@ function render() {
   ctx.fillRect(0, 0, VIEW.width, VIEW.height);
 
   drawSheet(ctx, state);
-  drawControlsPanel(ctx, state);
+  if (state.cameraMode === 'house' && state.screen === 'playing') {
+    state.uiButtons = state.uiButtons.filter((b) => !b.id.startsWith('curl'));
+    drawHouseCamBar(ctx, state);
+  } else {
+    drawControlsPanel(ctx, state);
+  }
   drawScoreboard(ctx, state);
 
   if (state.screen === 'menu') drawMenu(ctx, state);
   else if (state.match.phase === 'end-over') drawEndResult(ctx, state);
   else if (state.match.phase === 'match-over') drawMatchResult(ctx, state);
+  drawMomentBanner(ctx, state);
   if (state.paused) drawPaused(ctx);
 }
 
@@ -329,9 +402,14 @@ attachInput(canvas, {
       state.mouseSweepUntil = performance.now() + 180;
     }
     if (state.screen !== 'playing' || match.phase !== 'aim' || match.turnTeam !== 'red') return;
-    if (point.x > SHEET.left - 30 && point.x < SHEET.right + 30 && point.y < SHEET.hackY) {
+    // Unproject the pointer through the current camera so aiming works the
+    // same in sheet cam and house cam.
+    const camera = state.camera;
+    const worldX = camera.focusX + (point.x - (camera.screenX ?? SHEET.centerX)) / camera.zoom;
+    const worldY = camera.focusY + (point.y - (camera.screenY ?? 360)) / camera.zoom;
+    if (worldX > SHEET.left - 30 && worldX < SHEET.right + 30 && worldY < SHEET.hackY) {
       state.aim.angle = clamp(
-        Math.atan2(point.x - SHEET.centerX, SHEET.hackY - point.y),
+        Math.atan2(worldX - SHEET.centerX, SHEET.hackY - worldY),
         -0.24,
         0.24,
       );
@@ -366,6 +444,11 @@ attachInput(canvas, {
     const match = state.match;
     if (code === 'KeyM') { state.audio.toggleMute(); return; }
     if (code === 'KeyP' && state.screen === 'playing') { state.paused = !state.paused; return; }
+    if (code === 'KeyC' && state.screen === 'playing') {
+      state.cameraMode = state.cameraMode === 'house' ? 'sheet' : 'house';
+      state.camera = state.cameraMode === 'house' ? houseCamera() : makeCamera();
+      return;
+    }
     if (state.screen === 'menu') {
       if (code === 'Digit1') beginMatch('rookie');
       if (code === 'Digit2') beginMatch('club');

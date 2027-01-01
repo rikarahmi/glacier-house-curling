@@ -1,11 +1,12 @@
 // Deterministic staged scenes for the entry screenshots (?shot=1..4). Each
 // scene is a real game state rendered by the normal renderer — nothing is
-// composited or edited afterwards. The cover scene shows every element the
-// judge looks for at once: the sheet from above, the house, stones from both
-// teams, a stone mid-delivery with its brush trail and sweepers, and the
-// scoreboard with end, hammer and score.
+// composited or edited afterwards. The cover is the deciding moment of the
+// match in house-cam view: final end, one point in it, the red hammer stone
+// being swept toward the button with stones from both teams in the house,
+// brush trail behind it, and the scoreboard showing end, hammer and score.
 import { SHEET } from './sheet-geometry.js';
 import { makeStone } from './match-state.js';
+import { houseCamera } from './render-sheet.js';
 
 function placedStone(teamId, x, y, angle = 0.4) {
   const stone = makeStone(teamId, x, y);
@@ -17,7 +18,7 @@ function placedStone(teamId, x, y, angle = 0.4) {
 
 function curvedTrail(fromX, fromY, toY, bend) {
   const points = [];
-  const steps = 26;
+  const steps = 90;
   for (let i = 0; i <= steps; i++) {
     const t = i / steps;
     points.push({
@@ -46,19 +47,23 @@ export function applyShotScene(state, shotNumber) {
   state.particles = [];
 
   if (shotNumber === 1) {
-    match.endNumber = 3;
-    match.scores = { red: 4, blue: 3 };
+    // The deciding stone of the match, house-cam: end 4 of 4, Blue leads
+    // 6–5 and counts one in the house; Red's hammer stone is being swept
+    // home — score one to tie, two to win the bonspiel.
+    match.endNumber = 4;
+    match.scores = { red: 5, blue: 6 };
     match.endScores = [
       { end: 1, red: 2, blue: 0 },
-      { end: 2, red: 2, blue: 3 },
+      { end: 2, red: 1, blue: 3 },
+      { end: 3, red: 2, blue: 3 },
     ];
     match.hammerTeam = 'red';
     match.turnTeam = 'red';
     match.thrown = { red: 4, blue: 4 };
     match.phase = 'sliding';
-    match.message = 'Red sweeps for the button!';
+    match.message = 'Hammer stone — for the win!';
     match.stones = houseStones();
-    const active = placedStone('red', SHEET.centerX - 14, 336, 0.9);
+    const active = placedStone('red', SHEET.centerX - 16, 348, 0.9);
     active.vx = 14;
     active.vy = -158;
     active.spin = 1;
@@ -68,25 +73,28 @@ export function applyShotScene(state, shotNumber) {
     state.activeStone = active;
     state.sweeping = true;
     state.aim.speed = 244;
+    state.cameraMode = 'house';
+    state.camera = houseCamera(278);
   } else if (shotNumber === 2) {
-    match.endNumber = 2;
-    match.scores = { red: 2, blue: 1 };
-    match.endScores = [{ end: 1, red: 2, blue: 1 }];
-    match.hammerTeam = 'blue';
+    // Opening stones with the free-guard zone live: Blue's guard in front
+    // of the house cannot be knocked out yet, so Red draws around it.
+    match.endNumber = 1;
+    match.scores = { red: 0, blue: 0 };
+    match.endScores = [];
+    match.hammerTeam = 'red';
     match.turnTeam = 'red';
-    match.thrown = { red: 2, blue: 2 };
+    match.thrown = { red: 1, blue: 2 };
     match.phase = 'aim';
     match.message = 'Red to throw — draw around the guard';
     match.stones = [
       placedStone('blue', SHEET.houseX + 4, SHEET.houseY - 8, 0.7),
       placedStone('red', SHEET.houseX - 52, SHEET.houseY + 34, -0.9),
-      placedStone('blue', SHEET.houseX - 12, 258, 1.4),
-      placedStone('red', SHEET.houseX + 66, SHEET.houseY + 8, 2.2),
+      placedStone('blue', SHEET.houseX - 12, 278, 1.4),
     ];
     state.aim.angle = 0.1;
     state.aim.speed = 238;
     state.aim.curl = -1;
-    state.skipCall = 'Skip calls: draw around the guard';
+    state.skipCall = 'Skip calls: free guard zone — draw around it';
     state.needsAimPath = true;
   } else if (shotNumber === 3) {
     match.endNumber = 4;
@@ -115,6 +123,14 @@ export function applyShotScene(state, shotNumber) {
     state.camera.focusX = SHEET.centerX;
     state.camera.focusY = 215;
     state.aim.speed = 252;
+    // The moment banner mid-animation, as it appears in play.
+    state.moment = {
+      title: 'HAMMER STONE',
+      subtitle: 'Blue sweeps for the bonspiel',
+      team: 'blue',
+      startedAt: state.time - 0.35,
+      duration: 2.6,
+    };
   } else {
     match.endNumber = 3;
     match.scores = { red: 4, blue: 3 };
@@ -137,5 +153,12 @@ export function applyShotScene(state, shotNumber) {
       placedStone('red', SHEET.houseX + 84, SHEET.houseY - 52, -0.3),
     ];
     match.lastEndSummary.countingIds = [match.stones[0].id, match.stones[1].id];
+    state.moment = {
+      title: 'RED SCORES 2',
+      subtitle: 'End 3 — hammer passes to Blue',
+      team: 'red',
+      startedAt: state.time - 0.35,
+      duration: 2.6,
+    };
   }
 }

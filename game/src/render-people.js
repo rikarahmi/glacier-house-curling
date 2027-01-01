@@ -18,8 +18,8 @@ const GLOVE = '#1d2c3d';
 
 function project(camera, x, y) {
   return {
-    x: SHEET.centerX + (x - camera.focusX) * camera.zoom,
-    y: 360 + (y - camera.focusY) * camera.zoom,
+    x: (camera.screenX ?? SHEET.centerX) + (x - camera.focusX) * camera.zoom,
+    y: (camera.screenY ?? 360) + (y - camera.focusY) * camera.zoom,
   };
 }
 

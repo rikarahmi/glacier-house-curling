@@ -3,6 +3,7 @@
 // brush trail they leave on the ice, and the ghost line that previews a shot.
 import { SHEET, STONE_RADIUS, TEAMS, clamp } from './sheet-geometry.js';
 import { drawSweepers, drawThrower } from './render-people.js';
+import { freeGuardZoneApplies } from './physics.js';
 
 let iceCanvas = null;
 
@@ -48,17 +49,50 @@ function buildIceTexture() {
     ctx.lineTo(x + (rand() - 0.5) * 26, y + 40 + rand() * 130);
     ctx.stroke();
   }
+  // Arena light on the ice: two soft diagonal sheen bands and a gentle
+  // falloff toward the boards, so the sheet has depth instead of reading
+  // as flat paper (UI Designer: richness within the technical budget).
+  for (const band of [{ y: 90, a: 0.16 }, { y: 430, a: 0.11 }]) {
+    const sheen = ctx.createLinearGradient(0, band.y - 90, canvas.width, band.y + 90);
+    sheen.addColorStop(0, 'rgba(255,255,255,0)');
+    sheen.addColorStop(0.5, `rgba(255,255,255,${band.a})`);
+    sheen.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = sheen;
+    ctx.fillRect(0, band.y - 90, canvas.width, 180);
+  }
+  const edge = ctx.createLinearGradient(0, 0, canvas.width, 0);
+  edge.addColorStop(0, 'rgba(90,140,180,0.20)');
+  edge.addColorStop(0.12, 'rgba(90,140,180,0)');
+  edge.addColorStop(0.88, 'rgba(90,140,180,0)');
+  edge.addColorStop(1, 'rgba(90,140,180,0.20)');
+  ctx.fillStyle = edge;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
   return canvas;
 }
 
 export function makeCamera() {
-  return { zoom: 1, focusX: SHEET.centerX, focusY: 360 };
+  // Sheet cam: the whole sheet between the two panels. House cam (key C, and
+  // the cover scene): the sheet fills the left two-thirds of the screen,
+  // zoomed on the house end, so stones and sweepers read big.
+  return {
+    zoom: 1, focusX: SHEET.centerX, focusY: 360,
+    screenX: SHEET.centerX, screenY: 360,
+    viewport: { x: SHEET.left - 26, y: SHEET.top - 8, w: SHEET.right - SHEET.left + 52, h: SHEET.bottom - SHEET.top + 16 },
+  };
+}
+
+export function houseCamera(focusY = 272) {
+  return {
+    zoom: 1.45, focusX: SHEET.centerX, focusY,
+    screenX: 440, screenY: 360,
+    viewport: { x: 12, y: 8, w: 856, h: 704 },
+  };
 }
 
 function project(camera, x, y) {
   return {
-    x: SHEET.centerX + (x - camera.focusX) * camera.zoom,
-    y: 360 + (y - camera.focusY) * camera.zoom,
+    x: (camera.screenX ?? SHEET.centerX) + (x - camera.focusX) * camera.zoom,
+    y: (camera.screenY ?? 360) + (y - camera.focusY) * camera.zoom,
   };
 }
 
@@ -73,6 +107,19 @@ function drawHouse(ctx, camera) {
   ];
   for (const ring of rings) {
     ctx.fillStyle = ring.fill;
+    ctx.beginPath();
+    ctx.arc(c.x, c.y, ring.r * z, 0, Math.PI * 2);
+    ctx.fill();
+    // Painted-under-ice shading: a soft top light and a darker rim on each
+    // ring so the house sits in the ice instead of on top of it.
+    const shade = ctx.createRadialGradient(
+      c.x - ring.r * z * 0.35, c.y - ring.r * z * 0.4, ring.r * z * 0.2,
+      c.x, c.y, ring.r * z,
+    );
+    shade.addColorStop(0, 'rgba(255,255,255,0.20)');
+    shade.addColorStop(0.75, 'rgba(255,255,255,0)');
+    shade.addColorStop(1, 'rgba(20,50,85,0.16)');
+    ctx.fillStyle = shade;
     ctx.beginPath();
     ctx.arc(c.x, c.y, ring.r * z, 0, Math.PI * 2);
     ctx.fill();
@@ -136,26 +183,59 @@ function drawSheetMarkings(ctx, camera) {
   ctx.fill();
 }
 
+// While the free-guard-zone rule is live (either team still on its first
+// two stones), the protected band in front of the house is tinted gold and
+// labelled, so the opening plan is visible on the ice, not just in the help.
+function drawFreeGuardZone(ctx, camera, match) {
+  if (!freeGuardZoneApplies(match.thrown.red) && !freeGuardZoneApplies(match.thrown.blue)) {
+    return;
+  }
+  const topLeft = project(camera, SHEET.left + 6, SHEET.teeLineY);
+  const bottomRight = project(camera, SHEET.right - 6, SHEET.hogLineY);
+  ctx.save();
+  ctx.fillStyle = 'rgba(240,180,41,0.13)';
+  ctx.fillRect(topLeft.x, topLeft.y, bottomRight.x - topLeft.x, bottomRight.y - topLeft.y);
+  ctx.strokeStyle = 'rgba(240,180,41,0.55)';
+  ctx.lineWidth = 1.6 * camera.zoom;
+  ctx.setLineDash([7 * camera.zoom, 6 * camera.zoom]);
+  ctx.strokeRect(topLeft.x, topLeft.y, bottomRight.x - topLeft.x, bottomRight.y - topLeft.y);
+  ctx.setLineDash([]);
+  ctx.fillStyle = 'rgba(140,95,10,0.95)';
+  ctx.font = `800 ${12.5 * camera.zoom}px "Segoe UI", system-ui, sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const label = project(camera, SHEET.centerX - 118, SHEET.hogLineY - 13);
+  ctx.fillText('FREE GUARD ZONE', label.x, label.y);
+  ctx.restore();
+}
+
 export function drawBrushTrail(ctx, camera, trail) {
   if (!trail || trail.length < 2) return;
   ctx.save();
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
   // A wide polished band where the brushes have melted the pebble flat,
-  // brightest at the freshest end near the stone.
+  // brightest at the freshest end near the stone, edged in melt-water blue
+  // so the swept line stays readable against pale ice at small sizes.
   for (let i = 1; i < trail.length; i++) {
     const a = project(camera, trail[i - 1].x, trail[i - 1].y);
     const b = project(camera, trail[i].x, trail[i].y);
     const freshness = i / trail.length;
-    ctx.strokeStyle = `rgba(255,255,255,${0.12 + freshness * 0.5})`;
-    ctx.lineWidth = (30 + freshness * 16) * camera.zoom;
+    ctx.strokeStyle = `rgba(120,190,235,${0.10 + freshness * 0.30})`;
+    ctx.lineWidth = (36 + freshness * 18) * camera.zoom;
+    ctx.beginPath();
+    ctx.moveTo(a.x, a.y);
+    ctx.lineTo(b.x, b.y);
+    ctx.stroke();
+    ctx.strokeStyle = `rgba(255,255,255,${0.16 + freshness * 0.58})`;
+    ctx.lineWidth = (28 + freshness * 15) * camera.zoom;
     ctx.beginPath();
     ctx.moveTo(a.x, a.y);
     ctx.lineTo(b.x, b.y);
     ctx.stroke();
   }
-  ctx.strokeStyle = 'rgba(140,200,240,0.55)';
-  ctx.lineWidth = 3 * camera.zoom;
+  ctx.strokeStyle = 'rgba(70,150,215,0.75)';
+  ctx.lineWidth = 3.4 * camera.zoom;
   ctx.beginPath();
   trail.forEach((point, i) => {
     const p = project(camera, point.x, point.y);
@@ -171,10 +251,15 @@ export function drawStone(ctx, camera, stone, options = {}) {
   const r = STONE_RADIUS * camera.zoom;
   const team = TEAMS[stone.team];
   ctx.save();
-  // Soft shadow on the ice.
-  ctx.fillStyle = 'rgba(40,80,110,0.28)';
+  // Two-part shadow: a wide soft contact pool plus a tighter core, offset
+  // from the arena light, so the granite sits on the ice with weight.
+  ctx.fillStyle = 'rgba(40,80,110,0.16)';
   ctx.beginPath();
-  ctx.ellipse(p.x + 3 * camera.zoom, p.y + 5 * camera.zoom, r, r * 0.88, 0, 0, Math.PI * 2);
+  ctx.ellipse(p.x + 5 * camera.zoom, p.y + 8 * camera.zoom, r * 1.18, r * 0.98, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = 'rgba(35,70,100,0.34)';
+  ctx.beginPath();
+  ctx.ellipse(p.x + 3 * camera.zoom, p.y + 5 * camera.zoom, r * 0.98, r * 0.86, 0, 0, Math.PI * 2);
   ctx.fill();
   // Granite body with a polished running band.
   const granite = ctx.createRadialGradient(p.x - r * 0.35, p.y - r * 0.4, r * 0.15, p.x, p.y, r);
@@ -193,6 +278,11 @@ export function drawStone(ctx, camera, stone, options = {}) {
   ctx.beginPath();
   ctx.arc(p.x, p.y, r * 0.78, 0, Math.PI * 2);
   ctx.stroke();
+  // Specular kiss on the polished granite shoulder.
+  ctx.fillStyle = 'rgba(255,255,255,0.85)';
+  ctx.beginPath();
+  ctx.ellipse(p.x - r * 0.42, p.y - r * 0.48, r * 0.20, r * 0.11, -0.7, 0, Math.PI * 2);
+  ctx.fill();
   // The coloured handle, rotating with the stone's spin.
   ctx.translate(p.x, p.y);
   ctx.rotate(stone.angle);
@@ -277,24 +367,35 @@ export function drawSnowSpray(ctx, camera, particles) {
 export function drawSheet(ctx, state) {
   if (!iceCanvas) iceCanvas = buildIceTexture();
   const camera = state.camera;
+  const view = camera.viewport
+    || { x: SHEET.left - 26, y: SHEET.top - 8, w: SHEET.right - SHEET.left + 52, h: SHEET.bottom - SHEET.top + 16 };
   ctx.save();
   ctx.beginPath();
-  ctx.roundRect(SHEET.left - 26, SHEET.top - 8, SHEET.right - SHEET.left + 52, SHEET.bottom - SHEET.top + 16, 18);
+  ctx.roundRect(view.x, view.y, view.w, view.h, 18);
   ctx.clip();
   // Rink boards around the ice: deep blue with a gold stripe and the club
-  // name running down each side, the way a real sheet is dressed.
+  // name running down each side, the way a real sheet is dressed. The board
+  // rectangle follows the camera, so the house cam shows bigger boards.
+  const boardTopLeft = project(camera, SHEET.left - 26, SHEET.top - 8);
+  const boardW = (SHEET.right - SHEET.left + 52) * camera.zoom;
+  const boardH = (SHEET.bottom - SHEET.top + 16) * camera.zoom;
   ctx.fillStyle = '#173a5e';
-  ctx.fillRect(SHEET.left - 26, SHEET.top - 8, SHEET.right - SHEET.left + 52, SHEET.bottom - SHEET.top + 16);
+  ctx.fillRect(boardTopLeft.x, boardTopLeft.y, boardW, boardH);
   ctx.fillStyle = '#f0b429';
-  ctx.fillRect(SHEET.left - 8, SHEET.top - 8, 3, SHEET.bottom - SHEET.top + 16);
-  ctx.fillRect(SHEET.right + 5, SHEET.top - 8, 3, SHEET.bottom - SHEET.top + 16);
+  const stripeLeft = project(camera, SHEET.left - 8, SHEET.top - 8);
+  const stripeRight = project(camera, SHEET.right + 5, SHEET.top - 8);
+  ctx.fillRect(stripeLeft.x, stripeLeft.y, 3 * camera.zoom, boardH);
+  ctx.fillRect(stripeRight.x, stripeRight.y, 3 * camera.zoom, boardH);
   ctx.fillStyle = 'rgba(234,244,252,0.92)';
-  ctx.font = '800 13px "Segoe UI", system-ui, sans-serif';
+  ctx.font = `800 ${13 * camera.zoom}px "Segoe UI", system-ui, sans-serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   for (const side of [-1, 1]) {
+    const boardCentre = project(
+      camera, SHEET.centerX + side * (SHEET.right - SHEET.centerX + 17), 360,
+    );
     ctx.save();
-    ctx.translate(SHEET.centerX + side * (SHEET.right - SHEET.centerX + 17), 360);
+    ctx.translate(boardCentre.x, boardCentre.y);
     ctx.rotate(side * Math.PI / 2);
     ctx.fillText('GLACIER HOUSE CURLING CLUB · EST. 2026 ·', 0, 0);
     ctx.restore();
@@ -309,6 +410,7 @@ export function drawSheet(ctx, state) {
   );
   drawHouse(ctx, camera);
   drawSheetMarkings(ctx, camera);
+  drawFreeGuardZone(ctx, camera, state.match);
 
   const active = state.activeStone;
   if (active && !active.removed) drawBrushTrail(ctx, camera, active.trail);
@@ -335,6 +437,6 @@ export function drawSheet(ctx, state) {
   ctx.strokeStyle = 'rgba(90,140,180,0.65)';
   ctx.lineWidth = 2;
   ctx.beginPath();
-  ctx.roundRect(SHEET.left - 26, SHEET.top - 8, SHEET.right - SHEET.left + 52, SHEET.bottom - SHEET.top + 16, 18);
+  ctx.roundRect(view.x, view.y, view.w, view.h, 18);
   ctx.stroke();
 }

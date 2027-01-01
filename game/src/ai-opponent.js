@@ -5,7 +5,7 @@
 // is the size of the delivery error added afterwards.
 import { SHEET, distanceToButton, isInHouse } from './sheet-geometry.js';
 import { makeStone, scoreEnd } from './match-state.js';
-import { simulateShot } from './physics.js';
+import { freeGuardZoneApplies, isInFreeGuardZone, simulateShot } from './physics.js';
 
 // Difficulty is three human failings, tuned by simulating full matches
 // against a modelled player (see KANDIDAT-REPO.md): delivery error, how
@@ -104,6 +104,7 @@ export function chooseAiShot(match, random = Math.random) {
     if (candidate.kind === 'takeout' && random() > difficulty.takeoutVision) continue;
     const sim = simulateShot(
       match.stones, 'blue', candidate.aimAngle, candidate.speed, candidate.curl, makeStone,
+      match.thrown.blue,
     );
     const value = evaluatePosition(sim.stones, 'blue') + random() * difficulty.judgementNoise;
     if (!best || value > best.value) best = { ...candidate, value };
@@ -130,6 +131,12 @@ export function suggestPlayerShot(match) {
   const live = scoreEnd(match.stones);
   const redLeft = 4 - match.thrown.red;
   const lastStone = redLeft === 1;
+  // Free-guard zone: a blue guard in front of the house is untouchable for
+  // Red's first two stones, so the honest call is to draw around it.
+  if (freeGuardZoneApplies(match.thrown.red)
+    && match.stones.some((s) => s.team === 'blue' && isInFreeGuardZone(s))) {
+    return 'Skip calls: free guard zone — draw around it';
+  }
   if (!live.team) {
     return lastStone
       ? 'Skip calls: draw to the button — last stone'
