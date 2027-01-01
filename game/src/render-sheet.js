@@ -2,6 +2,7 @@
 // granite stones with coloured handles, the two sweepers and the bright
 // brush trail they leave on the ice, and the ghost line that previews a shot.
 import { SHEET, STONE_RADIUS, TEAMS, clamp } from './sheet-geometry.js';
+import { drawSweepers, drawThrower } from './render-people.js';
 
 let iceCanvas = null;
 
@@ -220,92 +221,6 @@ export function drawStone(ctx, camera, stone, options = {}) {
   }
 }
 
-export function drawSweepers(ctx, camera, stone, time, teamId) {
-  if (!stone || stone.removed) return;
-  const speed = Math.hypot(stone.vx, stone.vy);
-  const ux = speed > 1 ? stone.vx / speed : 0;
-  const uy = speed > 1 ? stone.vy / speed : -1;
-  const px = -uy;
-  const py = ux;
-  const team = TEAMS[teamId];
-  for (const side of [-1, 1]) {
-    const brushX = stone.x + ux * 30 + px * side * 17;
-    const brushY = stone.y + uy * 30 + py * side * 17;
-    const scrub = Math.sin(time * 26 + side * 2.4) * 7;
-    const headX = brushX + px * scrub;
-    const headY = brushY + py * scrub;
-    const bodyX = brushX + px * side * 30 - ux * 16;
-    const bodyY = brushY + py * side * 30 - uy * 16;
-    const head = project(camera, headX, headY);
-    const body = project(camera, bodyX, bodyY);
-    const z = camera.zoom;
-    // Legs trailing behind the body, skates on the ice — reads as a person
-    // hurrying alongside the stone even when the screenshot is shrunk.
-    ctx.strokeStyle = '#22384e';
-    ctx.lineWidth = 5 * z;
-    ctx.lineCap = 'round';
-    for (const legSide of [-1, 1]) {
-      const stride = Math.sin(time * 13 + side * 2.4 + legSide * Math.PI) * 9;
-      const footX = bodyX - ux * (20 + stride) + px * legSide * 8;
-      const footY = bodyY - uy * (20 + stride) + py * legSide * 8;
-      const foot = project(camera, footX, footY);
-      ctx.beginPath();
-      ctx.moveTo(body.x, body.y);
-      ctx.lineTo(foot.x, foot.y);
-      ctx.stroke();
-      ctx.fillStyle = '#101c28';
-      ctx.beginPath();
-      ctx.ellipse(foot.x, foot.y, 6 * z, 3.4 * z, Math.atan2(uy, ux), 0, Math.PI * 2);
-      ctx.fill();
-    }
-    // Arms from the sweeper's body to the brush handle.
-    ctx.strokeStyle = team.dark;
-    ctx.lineWidth = 5 * z;
-    ctx.beginPath();
-    ctx.moveTo(body.x, body.y);
-    ctx.lineTo(head.x, head.y);
-    ctx.stroke();
-    // Body seen from above: team jacket with a pale outline, shoulders, cap.
-    ctx.fillStyle = team.main;
-    ctx.strokeStyle = 'rgba(255,255,255,0.85)';
-    ctx.lineWidth = 2 * z;
-    ctx.beginPath();
-    ctx.ellipse(body.x, body.y, 15.5 * z, 12.5 * z, Math.atan2(uy, ux), 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = team.dark;
-    ctx.beginPath();
-    ctx.arc(body.x, body.y, 7.5 * z, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#f0c8a8';
-    ctx.beginPath();
-    ctx.arc(body.x, body.y, 5 * z, 0, Math.PI * 2);
-    ctx.fill();
-    // The brush head, scrubbing across the ice, bristles fanned at the front.
-    ctx.save();
-    ctx.translate(head.x, head.y);
-    ctx.rotate(Math.atan2(uy, ux));
-    ctx.fillStyle = '#f5a623';
-    ctx.strokeStyle = 'rgba(120,70,0,0.7)';
-    ctx.lineWidth = 1.4 * z;
-    ctx.beginPath();
-    ctx.roundRect(-6 * z, -19 * z, 12 * z, 38 * z, 4 * z);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = '#c47b12';
-    ctx.fillRect(-6 * z, -19 * z, 12 * z, 7 * z);
-    ctx.strokeStyle = 'rgba(255,240,200,0.9)';
-    ctx.lineWidth = 1.6 * z;
-    for (let b = -3; b <= 3; b++) {
-      ctx.beginPath();
-      ctx.moveTo(6 * z, b * 5 * z);
-      ctx.lineTo(12 * z, b * 6.4 * z);
-      ctx.stroke();
-    }
-    ctx.restore();
-  }
-}
-
 export function drawAimPreview(ctx, camera, path, curlDirection) {
   if (!path || path.length < 2) return;
   ctx.save();
@@ -406,9 +321,13 @@ export function drawSheet(ctx, state) {
   }
   if (state.readyStone && state.match.phase === 'aim') {
     drawStone(ctx, camera, state.readyStone, {});
+    // The thrower crouched in the hack, hand on the ready stone's handle.
+    drawThrower(ctx, camera, state.readyStone, state.match.turnTeam);
   }
-  if (active && state.sweeping && !active.removed) {
-    drawSweepers(ctx, camera, active, state.time, active.team);
+  if (active && !active.removed && state.match.phase === 'sliding') {
+    // Both sweepers run with the stone: scrubbing hard while sweeping is
+    // held, gliding upright alongside it the rest of the delivery.
+    drawSweepers(ctx, camera, active, state.time, active.team, state.sweeping);
   }
   drawSnowSpray(ctx, camera, state.particles);
   ctx.restore();
